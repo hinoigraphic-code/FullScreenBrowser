@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <!-- スマホ向けの表示設定・PWAフルスクリーン設定 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#000000">
+  <title>フルスクリーンブラウザ</title>
+  <style>
+    :root {
+      --bar-bg: rgba(255, 255, 255, 0.95);
+      --primary: #007bff;
+      --text: #333;
+      --border: #ccc;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body, html {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #000;
+    }
+
+    /* iframe（Webサイト表示領域） */
+    #iframes-container { width: 100%; height: 100%; }
+    .browser-frame {
+      width: 100%; height: 100%;
+      border: none; background: #fff;
+    }
+    .browser-frame.hidden { display: none; }
+
+    /* フローティングメニューボタン（画面右下） */
+    #floating-toggle {
+      position: fixed;
+      bottom: 30px; right: 20px;
+      width: 55px; height: 55px;
+      background: rgba(0, 0, 0, 0.5);
+      color: white; border-radius: 50%;
+      display: flex; justify-content: center; align-items: center;
+      font-size: 28px; z-index: 2000; cursor: pointer;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+      backdrop-filter: blur(5px);
+      transition: background 0.3s;
+    }
+    #floating-toggle:active { background: rgba(0, 0, 0, 0.8); }
+
+    /* UI全体コンテナ */
+    #ui-container {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none; /* UI以外の部分はタップ貫通させる */
+      z-index: 1000; display: flex;
+      flex-direction: column; justify-content: space-between;
+      transition: opacity 0.3s ease-in-out;
+    }
+    #ui-container.hidden { opacity: 0; pointer-events: none; }
+    #ui-container:not(.hidden) #top-bar,
+    #ui-container:not(.hidden) #bottom-bar { pointer-events: auto; }
+
+    /* 上部URLバー */
+    #top-bar {
+      width: 100%; padding: 12px;
+      background: var(--bar-bg);
+      display: flex; gap: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+      padding-top: env(safe-area-inset-top, 12px);
+    }
+    #url-input {
+      flex: 1; padding: 10px 15px;
+      border: 1px solid var(--border); border-radius: 20px;
+      font-size: 16px; outline: none; background: #fff;
+    }
+    #go-btn {
+      padding: 0 16px; background: var(--primary);
+      color: #fff; border: none; border-radius: 20px;
+      font-size: 16px; font-weight: bold; cursor: pointer;
+    }
+
+    /* 下部ナビゲーションバー */
+    #bottom-bar {
+      width: 100%; padding: 10px;
+      background: var(--bar-bg);
+      display: flex; justify-content: space-around;
+      box-shadow: 0 -2px 10px rgba(0,0,0,0.1);
+      padding-bottom: env(safe-area-inset-bottom, 10px);
+    }
+    .nav-btn {
+      background: none; border: none; font-size: 24px;
+      color: var(--text); cursor: pointer; position: relative;
+    }
+    .nav-btn:disabled { color: #bbb; cursor: not-allowed; }
+    
+    /* タブバッジ */
+    #tab-count {
+      position: absolute; top: -5px; right: -8px;
+      background: #ff3b30; color: white;
+      font-size: 12px; font-weight: bold;
+      border-radius: 10px; padding: 2px 6px;
+    }
+
+    /* モーダル（ブックマーク・タブ一覧） */
+    #modal-overlay {
+      position: fixed; top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: rgba(0,0,0,0.6); z-index: 3000;
+      display: flex; justify-content: center; align-items: center;
+    }
+    #modal-overlay.hidden { display: none; }
+    .modal-content {
+      width: 90%; max-height: 80%; background: #fff;
+      border-radius: 12px; display: flex; flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-header {
+      padding: 16px; border-bottom: 1px solid #eee;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .modal-header h2 { font-size: 18px; margin: 0; color: var(--text); }
+    #modal-close { background: none; border: none; font-size: 26px; cursor: pointer; }
+    .modal-body { padding: 0; overflow-y: auto; flex: 1; }
+
+    /* リストアイテム */
+    .list-item {
+      padding: 16px; border-bottom: 1px solid #f0f0f0;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .list-item:active { background: #f9f9f9; }
+    .list-item-text { flex: 1; margin-right: 12px; overflow: hidden; cursor: pointer; }
+    .list-item-text .title { font-weight: bold; font-size: 16px; margin-bottom: 4px; color: var(--text); }
+    .list-item-text .url { font-size: 12px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .action-btn { background: #ff4d4d; color: #fff; border: none; padding: 8px 12px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+    
+    /* タブ追加ボタン */
+    #add-tab-btn {
+      width: 100%; padding: 16px; background: var(--primary);
+      color: #fff; border: none; font-size: 16px; font-weight: bold; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- サイト表示領域 -->
+  <div id="iframes-container"></div>
+  
+  <!-- 画面右下のメニュー開閉ボタン -->
+  <div id="floating-toggle">≡</div>
+
+  <!-- UI全体 (初期状態では隠れている) -->
+  <div id="ui-container" class="hidden">
+    <div id="top-bar">
+      <input type="text" id="url-input" placeholder="URL または 検索キーワード" autocomplete="off">
+      <button id="go-btn">Go</button>
+    </div>
+    <div id="bottom-bar">
+      <button class="nav-btn" id="back-btn" disabled>◀</button>
+      <button class="nav-btn" id="forward-btn" disabled>▶</button>
+      <button class="nav-btn" id="add-bookmark-btn" title="ブックマークに追加">⭐</button>
+      <button class="nav-btn" id="bookmarks-btn" title="ブックマーク一覧">🔖</button>
+      <button class="nav-btn" id="tabs-btn" title="タブ一覧">📑<span id="tab-count">1</span></button>
+      <button class="nav-btn" id="fullscreen-btn" title="フルスクリーン">⛶</button>
+    </div>
+  </div>
+
+  <!-- モーダル (ブックマーク / タブ用) -->
+  <div id="modal-overlay" class="hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="modal-title">タイトル</h2>
+        <button id="modal-close">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <script>
+    // --- 状態管理 ---
+    let activeTabId = null;
+    let tabs = {};
+
+    // 初期化
+    document.addEventListener('DOMContentLoaded', () => {
+      const initialTabId = createTab('https://www.google.com/webhp?igu=1'); // 初期画面はGoogle検索（iframe対応用パラメータ付与）
+      switchTab(initialTabId);
+    });
+
+    // --- 入力判定（URLか検索キーワードか） ---
+    function parseInput(input) {
+      input = input.trim();
+      if (input === "") return "https://www.google.com/webhp?igu=1";
+      if (/^https?:\/\//i.test(input)) return input; // HTTP(S)始まりならそのまま
+      if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/.*)?$/.test(input) && !input.includes(' ')) {
+        return 'https://' + input; // URL形式なら https:// を補完
+      }
+      // それ以外はGoogle検索 (igu=1 は iframe 内でGoogleを表示するためのパラメータ)
+      return 'https://www.google.com/search?igu=1&q=' + encodeURIComponent(input);
+    }
+
+    // --- タブ機能 ---
+    function createTab(url) {
+      const id = 'tab_' + Date.now();
+      tabs[id] = { id: id, history: [url], historyIndex: 0 };
+      
+      const iframe = document.createElement('iframe');
+      iframe.id = id; iframe.src = url; iframe.className = 'browser-frame hidden';
+      document.getElementById('iframes-container').appendChild(iframe);
+      
+      return id;
+    }
+
+    function switchTab(id) {
+      if (activeTabId && document.getElementById(activeTabId)) {
+        document.getElementById(activeTabId).classList.add('hidden');
+      }
+      activeTabId = id;
+      document.getElementById(activeTabId).classList.remove('hidden');
+      
+      const tab = tabs[id];
+      document.getElementById('url-input').value = (tab.history[tab.historyIndex].includes('igu=1') && tab.history[tab.historyIndex].includes('google.com')) 
+          ? "" : tab.history[tab.historyIndex]; // Googleトップならバーを空に
+      updateNavButtons();
+      updateTabCount();
+    }
+
+    function loadUrl(inputStr) {
+      const url = parseInput(inputStr);
+      const tab = tabs[activeTabId];
+      
+      // 現在の履歴以降を消去して新しい履歴を追加
+      tab.history = tab.history.slice(0, tab.historyIndex + 1);
+      tab.history.push(url);
+      tab.historyIndex++;
+      
+      document.getElementById(activeTabId).src = url;
+      document.getElementById('url-input').value = inputStr; // 検索キーワードはそのまま残す
+      updateNavButtons();
+      toggleUI(false); // 読み込み開始時にUIを隠す
+    }
+
+    // --- ナビゲーション操作 ---
+    function goBack() {
+      const tab = tabs[activeTabId];
+      if (tab.historyIndex > 0) {
+        tab.historyIndex--;
+        document.getElementById(activeTabId).src = tab.history[tab.historyIndex];
+        updateNavButtons();
+      }
+    }
+
+    function goForward() {
+      const tab = tabs[activeTabId];
+      if (tab.historyIndex < tab.history.length - 1) {
+        tab.historyIndex++;
+        document.getElementById(activeTabId).src = tab.history[tab.historyIndex];
+        updateNavButtons();
+      }
+    }
+
+    function updateNavButtons() {
+      const tab = tabs[activeTabId];
+      document.getElementById('back-btn').disabled = tab.historyIndex <= 0;
+      document.getElementById('forward-btn').disabled = tab.historyIndex >= tab.history.length - 1;
+    }
+
+    function updateTabCount() {
+      document.getElementById('tab-count').textContent = Object.keys(tabs).length;
+    }
+
+    // --- UIの開閉 ---
+    let uiVisible = false;
+    function toggleUI(forceState) {
+      uiVisible = typeof forceState === 'boolean' ? forceState : !uiVisible;
+      document.getElementById('ui-container').classList.toggle('hidden', !uiVisible);
+    }
+    document.getElementById('floating-toggle').addEventListener('click', toggleUI);
+
+    // --- 各種ボタンイベント ---
+    document.getElementById('go-btn').addEventListener('click', () => {
+      loadUrl(document.getElementById('url-input').value);
+    });
+    
+    document.getElementById('url-input').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') {
+        loadUrl(e.target.value);
+        e.target.blur(); // キーボードを閉じる
+      }
+    });
+
+    document.getElementById('back-btn').addEventListener('click', goBack);
+    document.getElementById('forward-btn').addEventListener('click', goForward);
+    document.getElementById('fullscreen-btn').addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => alert('この端末ではフルスクリーン化できません。'));
+      } else {
+        document.exitFullscreen();
+      }
+      toggleUI(false);
+    });
+
+    // --- モーダル（共通） ---
+    function openModal(title, renderContent) {
+      document.getElementById('modal-title').textContent = title;
+      const body = document.getElementById('modal-body');
+      body.innerHTML = '';
+      renderContent(body);
+      document.getElementById('modal-overlay').classList.remove('hidden');
+    }
+    document.getElementById('modal-close').addEventListener('click', () => {
+      document.getElementById('modal-overlay').classList.add('hidden');
+    });
+
+    // --- ブックマーク機能 ---
+    document.getElementById('add-bookmark-btn').addEventListener('click', () => {
+      const currentUrl = tabs[activeTabId].history[tabs[activeTabId].historyIndex];
+      const title = prompt('ブックマークのタイトルを入力:', currentUrl);
+      if (title !== null) {
+        const bookmarks = JSON.parse(localStorage.getItem('bookmarks') || '[]');
+        bookmarks.push({ title: title || currentUrl, url: currentUrl });
+        localStorage.setItem('bookmarks', JSON.stringify(bookmarks));
+        alert('ブックマークに追加しました。');
+      }
+    });
+
+    document.getElementById('bookmarks-btn').addEventListener('click', () => {
+      openModal('ブックマーク', (container) => {
+        const bookmarks = JSON.parse(localStorage.getItem('bookmarks') || '[]');
+        if (bookmarks.length === 0) {
+          container.innerHTML = '<p style="padding:16px;text-align:center;">ブックマークがありません。</p>';
+          return;
+        }
+        bookmarks.forEach((bm, index) => {
+          const item = document.createElement('div'); item.className = 'list-item';
+          const textDiv = document.createElement('div'); textDiv.className = 'list-item-text';
+          textDiv.innerHTML = `<div class="title">${bm.title}</div><div class="url">${bm.url}</div>`;
+          textDiv.onclick = () => { loadUrl(bm.url); document.getElementById('modal-close').click(); };
+          
+          const delBtn = document.createElement('button'); delBtn.className = 'action-btn'; delBtn.textContent = '削除';
+          delBtn.onclick = (e) => {
+            e.stopPropagation(); bookmarks.splice(index, 1);
+            localStorage.setItem('bookmarks', JSON.stringify(bookmarks));
+            document.getElementById('bookmarks-btn').click(); // 再描画
+          };
+          item.append(textDiv, delBtn); container.appendChild(item);
+        });
+      });
+    });
+
+    // --- タブ一覧機能 ---
+    document.getElementById('tabs-btn').addEventListener('click', () => {
+      openModal('タブ一覧', (container) => {
+        const addBtn = document.createElement('button');
+        addBtn.id = 'add-tab-btn'; addBtn.textContent = '＋ 新しいタブを追加';
+        addBtn.onclick = () => {
+          const newId = createTab('https://www.google.com/webhp?igu=1');
+          switchTab(newId);
+          document.getElementById('modal-close').click();
+          toggleUI(false);
+        };
+        container.appendChild(addBtn);
+
+        Object.values(tabs).forEach(tab => {
+          const item = document.createElement('div'); item.className = 'list-item';
+          if (tab.id === activeTabId) item.style.backgroundColor = '#e6f2ff'; // アクティブタブの色
+          
+          const currentUrl = tab.history[tab.historyIndex];
+          const textDiv = document.createElement('div'); textDiv.className = 'list-item-text';
+          textDiv.innerHTML = `<div class="title">タブ</div><div class="url">${currentUrl}</div>`;
+          textDiv.onclick = () => {
+            switchTab(tab.id); document.getElementById('modal-close').click(); toggleUI(false);
+          };
+          
+          const delBtn = document.createElement('button'); delBtn.className = 'action-btn'; delBtn.textContent = '閉じる';
+          delBtn.onclick = (e) => {
+            e.stopPropagation();
+            if (Object.keys(tabs).length > 1) {
+              document.getElementById(tab.id).remove(); delete tabs[tab.id];
+              if (activeTabId === tab.id) switchTab(Object.keys(tabs)[0]);
+              else updateTabCount();
+              document.getElementById('tabs-btn').click(); // 再描画
+            } else { alert('最後のタブは閉じられません。'); }
+          };
+          item.append(textDiv, delBtn); container.appendChild(item);
+        });
+      });
+    });
+  </script>
+</body>
+</html>
